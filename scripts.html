@@ -1,0 +1,220 @@
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script>
+  const state = {
+    session: null,
+    user: null,
+  };
+
+  const elements = {
+    navItems: document.querySelectorAll('.nav-item'),
+    tabs: document.querySelectorAll('.tab'),
+    tabTitle: document.getElementById('tabTitle'),
+    toast: document.getElementById('toast'),
+    modal: document.getElementById('modal'),
+    modalTitle: document.getElementById('modalTitle'),
+    modalBody: document.getElementById('modalBody'),
+    modalCancelBtn: document.getElementById('modalCancelBtn'),
+    modalSaveBtn: document.getElementById('modalSaveBtn'),
+    logoutBtn: document.getElementById('logoutBtn'),
+    sessionInfo: document.getElementById('sessionInfo'),
+    requestAccessBtn: document.getElementById('requestAccessBtn'),
+    openModalBtn: document.getElementById('openModalBtn'),
+    overviewAnnouncements: document.getElementById('overviewAnnouncements'),
+    announcementsList: document.getElementById('announcementsList'),
+    assistantGenerateBtn: document.getElementById('assistantGenerateBtn'),
+    assistantPrompt: document.getElementById('assistantPrompt'),
+    assistantOutput: document.getElementById('assistantOutput'),
+  };
+
+  function showToast(message, type) {
+    elements.toast.textContent = message;
+    elements.toast.classList.remove('hidden');
+    elements.toast.style.borderColor = type === 'error' ? 'var(--danger)' : 'var(--success)';
+    setTimeout(() => elements.toast.classList.add('hidden'), 3000);
+  }
+
+  function showModal(title, bodyHtml) {
+    elements.modalTitle.textContent = title;
+    elements.modalBody.innerHTML = bodyHtml;
+    elements.modal.classList.remove('hidden');
+  }
+
+  function hideModal() {
+    elements.modal.classList.add('hidden');
+  }
+
+  function setActiveTab(tabId) {
+    elements.tabs.forEach((tab) => {
+      tab.classList.toggle('active', tab.id === tabId);
+    });
+    elements.navItems.forEach((item) => {
+      item.classList.toggle('active', item.dataset.tab === tabId);
+    });
+    elements.tabTitle.textContent = tabId.replace(/(^\w)/, (m) => m.toUpperCase());
+  }
+
+  function setupNavigation() {
+    elements.navItems.forEach((item) => {
+      item.addEventListener('click', () => setActiveTab(item.dataset.tab));
+    });
+  }
+
+  function updateRoleVisibility() {
+    const adminOnly = document.querySelectorAll('.admin-only');
+    adminOnly.forEach((node) => {
+      node.style.display = state.user && state.user.role === 'Admin' ? 'block' : 'none';
+    });
+  }
+
+  function handleError(error) {
+    console.error(error);
+    showToast(error.message || 'Unexpected error', 'error');
+  }
+
+  function initCharts() {
+    const trendCtx = document.getElementById('salesTrendChart');
+    const revenueCtx = document.getElementById('storeRevenueChart');
+    if (trendCtx) {
+      new Chart(trendCtx, {
+        type: 'line',
+        data: {
+          labels: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+          datasets: [{
+            label: 'Revenue',
+            data: [0, 0, 0, 0, 0, 0, 0],
+            borderColor: '#38bdf8',
+            backgroundColor: 'rgba(56, 189, 248, 0.2)',
+          }],
+        },
+        options: { responsive: true, plugins: { legend: { display: false } } },
+      });
+    }
+    if (revenueCtx) {
+      new Chart(revenueCtx, {
+        type: 'bar',
+        data: {
+          labels: ['Store A', 'Store B', 'Store C'],
+          datasets: [{
+            label: 'Revenue',
+            data: [0, 0, 0],
+            backgroundColor: ['#6366f1', '#38bdf8', '#22c55e'],
+          }],
+        },
+        options: { responsive: true, plugins: { legend: { display: false } } },
+      });
+    }
+  }
+
+  function fetchSession() {
+    google.script.run
+      .withSuccessHandler((session) => {
+        state.session = session;
+        elements.sessionInfo.textContent = session.email ? `${session.email} (${session.role})` : 'Not signed in';
+      })
+      .withFailureHandler(handleError)
+      .getSession();
+  }
+
+  function fetchCurrentUser() {
+    google.script.run
+      .withSuccessHandler((user) => {
+        state.user = user;
+        updateRoleVisibility();
+      })
+      .withFailureHandler(handleError)
+      .getCurrentUser();
+  }
+
+  function login() {
+    google.script.run
+      .withSuccessHandler((result) => {
+        if (result.status !== 'ok') {
+          showToast(result.message, 'error');
+          return;
+        }
+        showToast('Welcome back!', 'success');
+        fetchSession();
+        fetchCurrentUser();
+      })
+      .withFailureHandler(handleError)
+      .login();
+  }
+
+  function logout() {
+    google.script.run
+      .withSuccessHandler(() => {
+        showToast('Logged out', 'success');
+        fetchSession();
+      })
+      .withFailureHandler(handleError)
+      .logout();
+  }
+
+  function requestAccess() {
+    const name = prompt('Enter your name for access request');
+    if (!name) {
+      return;
+    }
+    google.script.run
+      .withSuccessHandler((result) => showToast(result.message, 'success'))
+      .withFailureHandler(handleError)
+      .requestAccess(name);
+  }
+
+  function loadAnnouncements() {
+    google.script.run
+      .withSuccessHandler((items) => {
+        const html = items.map((item) => {
+          return `<div class="highlight">
+            <strong>${item.title}</strong>
+            <span class="subtle">${item.priority}</span>
+            <p>${item.message}</p>
+          </div>`;
+        }).join('');
+        elements.announcementsList.innerHTML = html || '<p class="subtle">No announcements yet.</p>';
+        elements.overviewAnnouncements.innerHTML = html || '<p class="subtle">No announcements yet.</p>';
+      })
+      .withFailureHandler(handleError)
+      .listAnnouncements();
+  }
+
+  function setupAssistant() {
+    const enabled = window.APP_CONFIG && window.APP_CONFIG.featureToggles && window.APP_CONFIG.featureToggles.AI_ASSISTANT;
+    if (!enabled) {
+      elements.assistantOutput.textContent = 'AI Assistant is disabled by admin.';
+      elements.assistantGenerateBtn.disabled = true;
+      return;
+    }
+    elements.assistantGenerateBtn.addEventListener('click', () => {
+      const prompt = elements.assistantPrompt.value.trim();
+      if (!prompt) {
+        showToast('Please enter a prompt.', 'error');
+        return;
+      }
+      elements.assistantOutput.textContent = 'Suggestion preview (safe mode):\n\n' +
+        '• Schema suggestion\n• Calculation logic\n• HTML UI block\n\n' +
+        'Admin approval required before applying.';
+    });
+  }
+
+  elements.modalCancelBtn.addEventListener('click', hideModal);
+  elements.logoutBtn.addEventListener('click', logout);
+  elements.requestAccessBtn.addEventListener('click', requestAccess);
+  elements.openModalBtn.addEventListener('click', () => showModal('New Entry', '<p class="subtle">Form goes here.</p>'));
+
+  window.addEventListener('error', (event) => {
+    handleError(event.error || new Error('Unexpected frontend error.'));
+  });
+
+  window.addEventListener('unhandledrejection', (event) => {
+    handleError(event.reason || new Error('Unhandled promise rejection.'));
+  });
+
+  setupNavigation();
+  initCharts();
+  fetchSession();
+  fetchCurrentUser();
+  login();
+  loadAnnouncements();
+  setupAssistant();
+</script>
